@@ -3,13 +3,35 @@
 const $=id=>document.getElementById(id),TAU=Math.PI*2,C={bg:'#10141d',ink:'#edf0f7',muted:'#a3adbf',line:'#333c4c',cyan:'#70c9e9',lime:'#d4ef8a',purple:'#b5a1ff'};
 const reduced=matchMedia('(prefers-reduced-motion: reduce)').matches;
 const state={angle:.22,slowdown:1000,z:0,playing:!reduced,emission:true};
-let last=0,raf=0,elapsed=0,seed=19;
+let last=0,raf=0,elapsed=0;
 const RPM=4000,EXPOSURE=.010,HOLD=.005;
 let defocus=.66,aperture=6,raceRunning=false,raceTime=0;
-const rand=()=>{seed=(seed*1664525+1013904223)>>>0;return seed/4294967296;};
 const holes=[];for(let arm=0;arm<12;arm++)for(let j=0;j<34;j++){const r=16+j*4.05,a=arm*TAU/12+j*.075;holes.push({r,a});}
-const fluor=[];for(let i=0;i<65;i++){const a=rand()*TAU,r=Math.sqrt(rand())*.88;const x=Math.cos(a)*r,y=Math.sin(a)*r*.77,z=(rand()-.5)*1.7;for(let j=0;j<16;j++)fluor.push({x:x+(j-8)*.012,y:y+Math.sin(j*.25+i)*.035,z:z+Math.sin(j*.18+i)*.10});}
 const n=144,coverage=new Float32Array(n*n),source=new Float32Array(n*n),off=document.createElement('canvas');off.width=off.height=n;const og=off.getContext('2d');
+
+// Reuse the decoded experimental stack; no second download or segmentation.
+let specimen=null;
+const textures=[],wideCache=new Map();
+const planeIndex=()=>Math.round((state.z+1)/2*41);
+const depthLabel=()=>specimen?(specimen.meta.zIndices[planeIndex()]*specimen.meta.sourceZStepUm).toFixed(1)+' µm': 'Loading DAPI…';
+function waiting(g){clear(g);txt(g,'Loading experimental DAPI…',24,44);}
+function texturePlane(g,p,z,index,alpha){
+ const a=p(-1,-.8,z),b=p(1,-.8,z),c=p(-1,.8,z);
+ g.save();g.globalAlpha=alpha;g.transform((b.x-a.x)/n,(b.y-a.y)/n,(c.x-a.x)/n,(c.y-a.y)/n,a.x,a.y);g.drawImage(textures[index],0,0);g.restore();
+ poly(g,[a,b,p(1,.8,z),c],null,index===planeIndex()?C.purple:'#b5a1ff35');
+}
+window.addEventListener('spin-stack-ready',e=>{
+ specimen=e.detail;
+ for(const data of specimen.planes){
+  const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d'),im=g.createImageData(n,n);
+  for(let y=0;y<n;y++)for(let x=0;x<n;x++){
+   const v=data[(Math.floor(128+y*256/n)*512+Math.floor(128+x*256/n))*3+2],j=(y*n+x)*4;
+   im.data[j]=v*.12;im.data[j+1]=v*.65;im.data[j+2]=v;im.data[j+3]=255;
+  }g.putImageData(im,0,0);textures.push(c);
+ }
+ rebuild();accumulate(active());ui();draw();drawSections();
+});
+
 function clear(g){g.clearRect(0,0,g.canvas.width,g.canvas.height);g.fillStyle=C.bg;g.fillRect(0,0,g.canvas.width,g.canvas.height);g.lineWidth=1;}
 function line(g,x,y,u,v,color=C.line,width=1){g.beginPath();g.moveTo(x,y);g.lineTo(u,v);g.strokeStyle=color;g.lineWidth=width;g.stroke();g.lineWidth=1;}
 function dot(g,x,y,r,color){g.beginPath();g.arc(x,y,r,0,TAU);g.fillStyle=color;g.fill();}
@@ -46,23 +68,27 @@ ellipse(g,557,d.y,9,30,'#d4ef8a22',C.lime);ellipse(g,590,d.y,8,33,'#70c9e91a',C.
 for(const z of [388,248]){const p=pr(149*Math.cos(state.angle),149*Math.sin(state.angle),z);dot(g,p.x,p.y,4.7,C.purple);}
 arrow(g,448,44,448,82,C.cyan);txt(g,'Expanded laser',473,60,C.cyan);txt(g,'Microlens disk',36,98,C.ink,15);line(g,144,103,pr(-103,0,388).x,pr(-103,0,388).y);txt(g,'Pinhole disk',38,245,C.ink,15);line(g,135,250,pr(-110,0,248).x,pr(-110,0,248).y);txt(g,'Shared shaft',39,178);line(g,135,173,shaftTop.x,190);txt(g,'Dichroic',493,160,C.purple);line(g,488,166,d.x+25,d.y-5,C.purple+'80');txt(g,'Camera',626,279,C.ink);txt(g,'Emission filter',536,296,C.muted,12);txt(g,'Objective',462,409,C.ink,15);line(g,452,410,objective.x+38,objective.y);txt(g,'Cell + focal plane',451,514,C.purple);line(g,442,508,cell.x+50,cell.y);txt(g,'Both disks rotate together',40,603,C.ink);txt(g,'Fixed beam · moving lens / pinhole pairs',40,627,C.muted);
 }
-function drawCell(spots){const g=$('cell').getContext('2d');clear(g);const p=(x,y,z)=>({x:210+x*140+y*35,y:192+y*64-x*9-z*61});
-for(const z of [-.85,0,.85]){const pts=[];for(let i=0;i<90;i++){const a=i*TAU/90;pts.push(p(Math.cos(a),Math.sin(a)*.8,z));}poly(g,pts,'#b5a1ff05','#b5a1ff35');}
-for(const f of fluor){const q=p(f.x,f.y,f.z),v=Math.exp(-(((f.z-state.z)/.20)**2));dot(g,q.x,q.y,v> .2?1.9:1.05,`rgba(212,239,138,${.08+.72*v})`);}
-const pts=[p(-1,-.8,state.z),p(1,-.8,state.z),p(1,.8,state.z),p(-1,.8,state.z)];poly(g,pts,'#b5a1ff0d','#b5a1ff99');
-for(const s of spots){const q=p(s.sx,s.sy*.8,state.z),top=p(s.sx,s.sy*.8,1.37);line(g,top.x,top.y,q.x,q.y,C.cyan+'30');const gr=g.createRadialGradient(q.x,q.y,0,q.x,q.y,8);gr.addColorStop(0,'#70c9e9b0');gr.addColorStop(1,'#70c9e900');dot(g,q.x,q.y,8,gr);dot(g,q.x,q.y,1.8,C.cyan);}
-const axis=p(-1.15,.9,0);arrow(g,axis.x,axis.y+27,axis.x,axis.y-61,C.muted);txt(g,'z',axis.x-17,axis.y-62);txt(g,'Selected plane',242,300,C.purple);txt(g,'Synthetic fluorescent structures',22,25,C.lime,12);
+function drawCell(spots){const g=$('cell').getContext('2d');if(!specimen){waiting(g);return;}clear(g);
+ const p=(x,y,z)=>({x:210+x*140+y*35,y:183+y*64-x*9-z*61});
+ const layers=[0,10,20,30,41].filter(i=>i!==planeIndex());layers.push(planeIndex());layers.sort((a,b)=>a-b);
+ for(const i of layers)texturePlane(g,p,i/41*2-1,i,i===planeIndex()?1:.22);
+ for(const s of spots){const q=p(s.sx,s.sy*.8,state.z),top=p(s.sx,s.sy*.8,1.5);line(g,top.x,top.y,q.x,q.y,C.cyan+'35');const gr=g.createRadialGradient(q.x,q.y,0,q.x,q.y,7);gr.addColorStop(0,'#70c9e9c0');gr.addColorStop(1,'#70c9e900');dot(g,q.x,q.y,7,gr);dot(g,q.x,q.y,1.5,'#dbf6ff');}
+ txt(g,'Real DAPI · illustrative scanning',18,22,C.cyan,12);txt(g,'Selected plane · '+depthLabel(),175,308,C.purple,12);
 }
-function rebuild(){source.fill(0);coverage.fill(0);elapsed=0;for(const f of fluor){const zWeight=Math.exp(-.5*((f.z-state.z)/.17)**2),xx=(f.x+1)*.5*n,yy=(f.y/.8+1)*.5*n;for(let j=-4;j<=4;j++)for(let i=-4;i<=4;i++){const x=Math.round(xx+i),y=Math.round(yy+j);if(x>=0&&y>=0&&x<n&&y<n)source[y*n+x]+=zWeight*.35*Math.exp(-(i*i+j*j)/3);}}}
+function rebuild(){source.fill(0);coverage.fill(0);elapsed=0;if(!specimen)return;
+ const data=textures[planeIndex()].getContext('2d').getImageData(0,0,n,n).data;
+ for(let i=0;i<n*n;i++)source[i]=data[i*4+2]/255;
+}
 function accumulate(spots){for(const s of spots){const x0=Math.round((s.sx+1)*n/2),y0=Math.round((s.sy+1)*n/2);for(let y=Math.max(0,y0-6);y<Math.min(n,y0+7);y++)for(let x=Math.max(0,x0-6);x<Math.min(n,x0+7);x++){const d=(x-x0)**2+(y-y0)**2;if(d<36)coverage[y*n+x]=Math.min(1,coverage[y*n+x]+.32*Math.exp(-d/14));}}}
-function drawCamera(){const g=$('camera').getContext('2d');clear(g);const im=og.createImageData(n,n);for(let i=0;i<n*n;i++){const t=Math.min(1,source[i]*coverage[i]);im.data[4*i]=16+196*t;im.data[4*i+1]=20+219*t;im.data[4*i+2]=29+109*t;im.data[4*i+3]=255;}og.putImageData(im,0,0);g.drawImage(off,89,10,242,242);txt(g,`z = ${state.z.toFixed(2)} · relative depth`,89,274,C.muted,12);$('exposure-out').textContent=elapsed<EXPOSURE?`${(elapsed*1000).toFixed(1)} / 10 ms exposure`:'10 ms exposure · held';}
+function drawCamera(){const g=$('camera').getContext('2d');if(!specimen){waiting(g);return;}clear(g);const im=og.createImageData(n,n);
+for(let i=0;i<n*n;i++){const v=255*source[i]*coverage[i];im.data[4*i]=v*.12;im.data[4*i+1]=v*.65;im.data[4*i+2]=v;im.data[4*i+3]=255;}og.putImageData(im,0,0);g.drawImage(off,89,10,242,242);txt(g,depthLabel()+' · simulated accumulation',65,274,C.muted,12);$('exposure-out').textContent=elapsed<EXPOSURE?`${(elapsed*1000).toFixed(1)} / 10 ms exposure`:'10 ms exposure · held';}
 function draw(){const s=active();drawOptics(s);drawCell(s);drawCamera();$('angle-out').textContent=`Linked disks · ${Math.round(state.angle*180/Math.PI)%360}°`;}
-function ui(){ $('play').textContent=state.playing?'Pause rotation':'Play rotation';$('speed-out').textContent=`${Math.round(state.slowdown).toLocaleString('en-US')}× slower`;$('timing').textContent=`4,000 rpm · 15 ms per revolution → ${(60/RPM*state.slowdown).toFixed(1)} s on screen`;$('depth-out').textContent=`${state.z.toFixed(2)} · relative z`;$('section-depth-out').textContent=$('depth-out').textContent;}
+function ui(){ $('play').textContent=state.playing?'Pause rotation':'Play rotation';$('speed-out').textContent=`${Math.round(state.slowdown).toLocaleString('en-US')}× slower`;$('timing').textContent=`4,000 rpm · 15 ms per revolution → ${(60/RPM*state.slowdown).toFixed(1)} s on screen`;$('depth-out').textContent=depthLabel();$('section-depth-out').textContent=$('depth-out').textContent;}
 function tick(t){raf=0;if(document.hidden)return;const dt=last?Math.max(0,(t-last)/1000):0;last=t;if(state.playing){const realDt=dt/state.slowdown;state.angle=(state.angle+realDt*TAU*RPM/60)%TAU;elapsed+=realDt;if(elapsed>EXPOSURE+HOLD){elapsed%=EXPOSURE+HOLD;coverage.fill(0);}if(elapsed<EXPOSURE)accumulate(active());draw();}if(raceRunning){raceTime=Math.min(9.6,raceTime+dt);drawRace();if(raceTime>=9.6){raceRunning=false;$('race-play').textContent='Replay comparison';$('race-status').textContent='Both fields complete · 8 simultaneous spots used ⅛ of the scan time in this model';}}if(state.playing||raceRunning)raf=requestAnimationFrame(tick);}
 function start(){last=0;if(!raf&&(state.playing||raceRunning)&&!document.hidden)raf=requestAnimationFrame(tick);}
 $('play').onclick=()=>{state.playing=!state.playing;ui();start();};
 $('speed').oninput=e=>{state.slowdown=10**(+e.target.value);ui();};
-function setDepth(z){state.z=z;$('depth').value=z;$('section-depth').value=z;rebuild();accumulate(active());ui();draw();drawSections();$('status').textContent=`Focus moved to z = ${state.z.toFixed(2)}. Rotation still scans laterally; the camera is recording a new section.`;}
+function setDepth(z){state.z=z;$('depth').value=z;$('section-depth').value=z;rebuild();accumulate(active());ui();draw();drawSections();$('status').textContent=`Focus moved to ${depthLabel()}. Rotation still scans laterally; the camera is recording a new section.`;}
 $('depth').oninput=e=>setDepth(+e.target.value);$('section-depth').oninput=e=>setDepth(+e.target.value);
 $('emission').onchange=e=>{state.emission=e.target.checked;draw();$('status').textContent=state.emission?'Fluorescence returns through the pinholes and branches toward the camera.':'Fluorescence return hidden. Follow excitation through the paired disks to the specimen.';};
 function drawConfocal(){
@@ -77,15 +103,20 @@ const ix=333,iy=34;const glow=g.createRadialGradient(ix,iy,0,ix,iy,Math.max(3,si
 }
 $('defocus-out').textContent=`${defocus.toFixed(2)} · relative z`;$('aperture-out').textContent=`${aperture} · model units`;$('defocused-title').textContent=Math.abs(defocus)<.03?'ALSO IN FOCUS':'AWAY FROM FOCUS';$('confocal-status').textContent=aperture>12?'A wider pinhole passes more light, including more defocused background.':Math.abs(defocus)<.03?'Both emitters are in focus: light is compact at the same pinhole plane.':'Same opening. Defocused light spreads over a larger area, so more of it is blocked.';
 }
-function drawSections(){const N=128,wide=new Float32Array(N*N),section=new Float32Array(N*N);
-function splat(arr,x,y,sigma,weight){const radius=Math.ceil(sigma*2.6);for(let j=Math.max(0,Math.floor(y-radius));j<Math.min(N,y+radius);j++)for(let i=Math.max(0,Math.floor(x-radius));i<Math.min(N,x+radius);i++){const d=(i-x)**2+(j-y)**2;arr[j*N+i]+=weight*Math.exp(-d/(2*sigma*sigma))/(sigma*sigma);}}
-for(const f of fluor){const dz=f.z-state.z,x=(f.x+1)*N/2,y=(f.y/.8+1)*N/2;splat(wide,x,y,1.15+Math.abs(dz)*4,.43);splat(section,x,y,1.15,.43*Math.exp(-.5*(dz/.17)**2));}
-function image(id,arr){const c=document.createElement('canvas');c.width=c.height=N;const k=c.getContext('2d'),im=k.createImageData(N,N);for(let i=0;i<N*N;i++){const t=1-Math.exp(-arr[i]*1.2);im.data[4*i]=16+196*t;im.data[4*i+1]=20+219*t;im.data[4*i+2]=29+109*t;im.data[4*i+3]=255;}k.putImageData(im,0,0);const g=$(id).getContext('2d');clear(g);g.drawImage(c,10,10,300,300);}
-image('widefield',wide);image('section-image',section);
-const g=$('stack').getContext('2d');clear(g);const p=(x,y,z)=>({x:160+x*87+y*26,y:167+y*30-x*11-z*90});
-for(let i=0;i<9;i++){const z=-.9+i*.225,pts=[p(-1,-.8,z),p(1,-.8,z),p(1,.8,z),p(-1,.8,z)];poly(g,pts,'#b5a1ff06','#b5a1ff28');for(let j=0;j<fluor.length;j+=4){const f=fluor[j];if(Math.abs(f.z-z)<.08){const q=p(f.x,f.y,z);dot(g,q.x,q.y,1.2,C.lime+'55');}}}
-poly(g,[p(-1,-.8,state.z),p(1,-.8,state.z),p(1,.8,state.z),p(-1,.8,state.z)],'#b5a1ff20',C.purple);for(const f of fluor){if(Math.abs(f.z-state.z)<.15){const q=p(f.x,f.y,state.z);dot(g,q.x,q.y,1.5,C.lime);}}
-arrow(g,28,253,28,65,C.muted);txt(g,'z',20,53);txt(g,'9 illustrative sections',76,302);$('stack-depth').textContent=`z = ${state.z.toFixed(2)}`;
+function drawSections(){if(!specimen){for(const id of ['widefield','section-image','stack'])waiting($(id).getContext('2d'));return;}
+ const idx=planeIndex();
+ // Illustrative background: fixed-weight mixture of the focused section and
+ // all other planes, blurred progressively with distance. Not a measured PSF.
+ if(!wideCache.has(idx)){
+  const c=document.createElement('canvas');c.width=c.height=n;const g=c.getContext('2d');g.fillStyle='#000';g.fillRect(0,0,n,n);g.globalCompositeOperation='lighter';
+  for(let i=0;i<42;i++){g.globalAlpha=i===idx?.4:.6/41;g.filter=i===idx?'none':`blur(${.6+Math.abs(i-idx)*.23}px)`;g.drawImage(textures[i],0,0);}
+  g.filter='none';g.globalAlpha=1;wideCache.set(idx,c);
+ }
+ for(const [id,c] of [['widefield',wideCache.get(idx)],['section-image',textures[idx]]]){const g=$(id).getContext('2d');clear(g);g.drawImage(c,10,10,300,300);}
+ const g=$('stack').getContext('2d');clear(g);const p=(x,y,z)=>({x:160+x*87+y*26,y:162+y*30-x*11-z*90});
+ const layers=[0,5,10,15,20,25,30,35,41].filter(i=>i!==idx);layers.push(idx);layers.sort((a,b)=>a-b);
+ for(const i of layers)texturePlane(g,p,i/41*2-1,i,i===idx?1:.25);
+ arrow(g,28,253,28,65,C.muted);txt(g,'z',20,53);txt(g,'Real slices · depth expanded',55,304,C.muted,11);$('stack-depth').textContent=depthLabel();
 }
 function drawRace(){const step=Math.min(96,Math.floor(raceTime*10));
 for(const [id,mult,out]of [['single-scan',1,'single-count'],['multi-scan',8,'multi-count']]){const g=$(id).getContext('2d');clear(g);const count=Math.min(96,step*mult);for(let j=0;j<8;j++)for(let i=0;i<12;i++){const index=j*12+i,x=37+i*35,y=29+j*28;dot(g,x,y,8,index<count?'#d4ef8a80':'#333c4c66');if(raceRunning&&index>=count&&index<count+mult)dot(g,x,y,5,C.cyan);}txt(g,count===96?'Field covered':`${count} positions visited`,25,265,count===96?C.lime:C.muted);$(out).textContent=`${count} / 96 positions`;}}
