@@ -64,3 +64,10 @@ ODT now opens with a compact live overview. `lessons/odt/overview.css` styles th
 
 
 ODT update: one continuous four-section visual walkthrough (acquisition, phase decoding, combined 3D reconstruction, and experimental cells). Tabs and reconstruction step navigation are removed; direction-count and depth sliders remain. Technical details are optional disclosures.
+
+
+## Experimental SPIN stack
+
+The SPIN opening view loads a CSR FluoCells three-channel z-stack from `lessons/spin/media/fluocells/`. The display derivative retains 42 of 83 planes, 512 × 512 pixels, fixed linear ImageJ channel ranges, and 8-bit values compressed as separate grayscale tiles in WebP. The 16-bit source TIFF is not included. Metadata records the source filename, processing, and spatial calibration. `scripts/prepare-spin-stack.py SOURCE_TIFF OUTPUT_DIRECTORY` reproduces the assets with numpy, tifffile and Pillow. TIFF resolution is in pixels/cm; converted field width is 133.12 µm.
+
+Serve this viewer over HTTP (or use GitHub Pages); it fetches JSON metadata and reads same-origin image pixels for channel selection and XZ reslicing. File-URL operation is not supported by this viewer. The projection is a maximum of retained planes and is not a widefield acquisition. Playback scans depth, not time.
